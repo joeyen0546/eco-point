@@ -1,0 +1,53 @@
+{
+  "type": "OBJECT",
+  "required": [
+    "is_energy_gel_packaging",
+    "pouches",
+    "confidence",
+    "reason"
+  ],
+  "properties": {
+    "is_energy_gel_packaging": {
+      "type": "BOOLEAN"
+    },
+    "pouches": {
+      "type": "ARRAY",
+      "items": {
+        "type": "OBJECT",
+        "required": [
+          "brand",
+          "opened",
+          "opening_visible",
+          "opening_box"
+        ],
+        "properties": {
+          "brand": {
+            "type": "STRING",
+            "enum": [
+              "calbomb",
+              "other"
+            ]
+          },
+          "opened": {
+            "type": "BOOLEAN"
+          },
+          "opening_visible": {
+            "type": "BOOLEAN"
+          },
+          "opening_box": {
+            "type": "ARRAY",
+            "items": {
+              "type": "INTEGER"
+            }
+          }
+        }
+      }
+    },
+    "confidence": {
+      "type": "NUMBER"
+    },
+    "reason": {
+      "type": "STRING"
+    }
+  }
+}

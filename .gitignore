@@ -1,0 +1,5 @@
+.env
+wp-config.php
+__pycache__/
+*.log
+.DS_Store
