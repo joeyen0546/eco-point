@@ -24,7 +24,9 @@ Eco Point 是 CALBOMB 碳水炸彈官網的空包裝回饋功能。會員把吃�
 7. **人工判讀**：會員可以在 7 天內對判讀結果按「轉人工判讀」，由後台補發或維持原判。
 8. **結帳折抵**：1 點折 1 元，每盒 10 入能量膠最多折 50 元，不足 50 點有多少折多少。訂單取消、失敗或全額退款時退回點數。
 
-後台另有判讀紀錄（縮圖、AI 結果、回饋欄）與月報（每月可折上限、實際折抵與差額）。
+上傳沒有拿到判讀結果時，畫面會顯示代碼：`IMG` 是手機讀不到照片，`NET` 是連線中斷，其他是 HTTP 狀態碼（網站使用 Cloudflare 時，後面會接 Ray ID）。
+
+後台另有判讀紀錄（縮圖、AI 結果、回饋欄，以及最近 50 筆上傳失敗）與月報（每月可折上限、實際折抵與差額）。
 
 ## 判讀規則與目前的限制
 
@@ -106,6 +108,7 @@ wp option update cb_eco_settings '{"daily_limit":3,"thumb_days":14}' --format=js
 | `thumb_days` | `30` | 縮圖保留天數 |
 | `tear_mode` | `log` | 撕口比對：`off` 不做、`log` 只記錄、`block` 命中的條數不計點 |
 | `tear_max` | `5` | 撕口 dHash 相差幾位以內視為同一條 |
+| `redeem_from` | `2027-01-01` | 結帳折抵起始日（YYYY-MM-DD），之前只累積點數；空字串為不限 |
 | `donate_from` | 空字串 | 月報起算日（YYYY-MM-DD），空字串為不限 |
 
 （表格中的 `\|` 是 Markdown 的跳脫寫法，實際設定請寫 `|`。）
@@ -130,7 +133,7 @@ wp option update cb_eco_settings '{"daily_limit":3,"thumb_days":14}' --format=js
 | 10 入組認定：`set_sku_re` | 比對 CALBOMB 的 SKU；變體沒有 SKU 時看父商品 | 自己商品的 SKU 規則。不改的話不會有商品可以折抵 |
 | 與其他點數的銜接 | 結帳外掛提供三個 filter：`calbomb_points_fee_cap`（其他點數的折抵上限扣掉 Eco Point）、`calbomb_points_earn_discount`（訂單賺點基準）、`calbomb_points_earn_discount_cart`（結帳頁賺點預覽） | 有其他點數制度時，改接該外掛的 filter。沒有的話可以不理，這三個 filter 不會被呼叫 |
 | 說明頁連結：`cb_eco_guide_html()` | 連到站內的 `/eco-point/`，那一頁不在本庫 | 自己的說明頁網址 |
-| 文案與 API 路徑 | 畫面文字寫死繁體中文與 CALBOMB；REST 路徑是 `calbomb/v1/eco/claim`、`calbomb/v1/eco/appeal` | 依需要調整 |
+| 文案與 API 路徑 | 畫面文字寫死繁體中文與 CALBOMB；REST 路徑是 `calbomb/v1/eco/claim`、`calbomb/v1/eco/appeal`、`calbomb/v1/eco/fail` | 依需要調整 |
 
 另外要注意：
 
@@ -155,6 +158,7 @@ wp option update cb_eco_settings '{"daily_limit":3,"thumb_days":14}' --format=js
 - 照片會送到第三方 AI 服務（Google Gemini API）判讀。使用這份程式的網站應該在上傳前告知會員，並確認自己使用的 API 方案如何處理資料。
 - 伺服器不保存原始照片，判讀完就丟棄。
 - 資料庫保存照片與撕口的雜湊、AI 判讀結果，以及一張低畫質縮圖（長邊 480 像素），供人工複查。縮圖只在後台顯示。
+- 上傳失敗時另存會員編號、時間、錯誤代碼、照片大小與格式、瀏覽器資訊，只留最近 50 筆，存在 option `cb_eco_fails`。
 - 縮圖預設 30 天後清除，等待人工判讀的會保留到處理完。清除由網站有人瀏覽時觸發，每天最多一次。
 - 雜湊與判讀結果不會自動清除。
 

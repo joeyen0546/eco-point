@@ -26,6 +26,7 @@ function cb_eco_cfg( $key = null ) {
 			'set_sku_re'    => '/^CB(HY|BS|BR)EG10(-|$)/', // 認定「10 入組」的 SKU（變體 SKU 空的退回父商品）；3 入、單入、水壺、贈品不算
 			'signup_coins'  => 50,    // 新註冊帳號送幾點（user_register；0＝不送）
 			'coin_value'    => 1,     // 1 點折抵 NT$
+			'redeem_from'   => '2027-01-01', // 結帳折抵起始日 YYYY-MM-DD（站台時區、含當日；空字串＝不限制）；之前只累積點數、不能折抵
 			'donate_from'   => '',    // Eco Point 月報起算日 YYYY-MM-DD（含當日；空字串＝不限）
 			'daily_limit'   => 5,     // 每人每天送判讀次數（不論成敗）
 			'testers'       => array(), // 測試帳號的 user ID（只由 option 設定）：不限每日次數，重複照片照樣送判讀並在訊息標示
@@ -683,6 +684,29 @@ function cb_eco_rest_routes() {
 			return $res;
 		},
 	) );
+	register_rest_route( 'calbomb/v1', '/eco/fail', array(
+		'methods'             => 'POST',
+		'permission_callback' => function () { return is_user_logged_in(); }, // 同上
+		'callback'            => function ( WP_REST_Request $req ) {
+			cb_eco_fail_add( get_current_user_id(), $req );
+			return new WP_REST_Response( array( 'ok' => true ), 200 );
+		},
+	) );
+}
+
+/** 記一筆上傳失敗（前端回報，內容不可信，逐欄限制格式與長度；只留最近 50 筆） */
+function cb_eco_fail_add( $user_id, $req ) {
+	$list = (array) get_option( 'cb_eco_fails', array() );
+	array_unshift( $list, array(
+		'at'   => time(),
+		'uid'  => (int) $user_id,
+		'code' => substr( preg_replace( '/[^A-Za-z0-9_\-]/', '', (string) $req->get_param( 'code' ) ), 0, 80 ),
+		'ago'  => min( 30 * DAY_IN_SECONDS, absint( $req->get_param( 'ago' ) ) ), // 失敗到回報隔幾秒（補送時才會大）
+		'kb'   => min( 99999, absint( $req->get_param( 'kb' ) ) ),
+		'type' => substr( preg_replace( '/[^a-z0-9\/+.\-]/', '', strtolower( (string) $req->get_param( 'type' ) ) ), 0, 40 ),
+		'ua'   => substr( sanitize_text_field( (string) $req->get_header( 'user_agent' ) ), 0, 200 ),
+	) );
+	update_option( 'cb_eco_fails', array_slice( $list, 0, 50 ), false );
 }
 
 /* ───────────── 會員專區分頁 ───────────── */
@@ -782,20 +806,21 @@ function cb_eco_tab_html() {
 	$h = cb_eco_styles() . '<div class="cb-eco">';
 	if ( ! is_user_logged_in() ) {
 		// 未登入：薄霧底下只能是寫死的示意骨架（不讀任何個人資料），規則照常可讀
-		$demo = '<section class="cb-eco-card"><h3>我的 Eco Point</h3><div class="cb-eco-bal"><span class="cb-eco-bal-n">12</span><span class="cb-eco-bal-u">點</span></div>'
+		$demo = '<section class="cb-eco-card"><h3>我的 Eco Point<span class="cb-eco-beta">Beta</span></h3><div class="cb-eco-bal"><span class="cb-eco-bal-n">12</span><span class="cb-eco-bal-u">點</span></div>'
 			. '<div class="cb-eco-acts"><span class="cb-eco-btn">上傳照片</span></div></section>';
 		$h   .= function_exists( 'calbomb_member_fog' ) ? calbomb_member_fog( $demo ) : '';
 		return $h . cb_eco_guide_html() . '</div>';
 	}
 	$uid  = get_current_user_id();
 	$left = cb_eco_left( $uid );
-	$h   .= '<section class="cb-eco-card" id="cb-eco" data-api="' . esc_url( rest_url( 'calbomb/v1/eco/claim' ) ) . '" data-appeal="' . esc_url( rest_url( 'calbomb/v1/eco/appeal' ) ) . '" data-nonce="' . esc_attr( wp_create_nonce( 'wp_rest' ) ) . '" data-side="' . (int) $c['upload_side'] . '">'
-		. '<h3>我的 Eco Point</h3><div class="cb-eco-bal"><span class="cb-eco-bal-n" id="cb-eco-bal">' . (int) cb_eco_balance( $uid ) . '</span><span class="cb-eco-bal-u">點</span></div>';
+	$h   .= '<section class="cb-eco-card" id="cb-eco" data-api="' . esc_url( rest_url( 'calbomb/v1/eco/claim' ) ) . '" data-appeal="' . esc_url( rest_url( 'calbomb/v1/eco/appeal' ) ) . '" data-fail="' . esc_url( rest_url( 'calbomb/v1/eco/fail' ) ) . '" data-nonce="' . esc_attr( wp_create_nonce( 'wp_rest' ) ) . '" data-side="' . (int) $c['upload_side'] . '">'
+		. '<h3>我的 Eco Point<span class="cb-eco-beta">Beta</span></h3><div class="cb-eco-bal"><span class="cb-eco-bal-n" id="cb-eco-bal">' . (int) cb_eco_balance( $uid ) . '</span><span class="cb-eco-bal-u">點</span></div>';
 	if ( cb_eco_paused() ) {
 		$h .= '<div class="cb-eco-msg">Eco Point 目前暫停受理照片，已有的 Eco Point 仍可在結帳時折抵。</div>';
 	} else {
 		$h .= '<div class="cb-eco-acts"><button type="button" class="cb-eco-btn" id="cb-eco-pick"' . ( $left ? '' : ' disabled' ) . '>上傳照片</button>'
 			. '<span class="cb-eco-left">今天還可上傳 <b id="cb-eco-left">' . (int) $left . '</b> 次</span></div>'
+			. '<div class="cb-eco-left cb-eco-beta-note">Beta 測試中，判讀結果有疑問可以按「轉人工判讀」。</div>'
 			. '<input type="file" id="cb-eco-file" accept="image/*" hidden>'
 			. '<div class="cb-eco-msg" id="cb-eco-msg" role="status" aria-live="polite" hidden></div>'
 			. '<div class="cb-eco-appeal" id="cb-eco-appeal" role="status" aria-live="polite" hidden></div>';
@@ -812,6 +837,8 @@ function cb_eco_styles() {
 .cb-eco *,.cb-eco *::before,.cb-eco *::after{box-sizing:border-box}
 .cb-eco .cb-eco-card{background:var(--e-tile);border-radius:20px;padding:20px;margin:0 0 16px;border:0;box-shadow:none}
 .cb-eco h3{margin:0 0 10px;padding:0;border:0;font-size:18px;font-weight:700;line-height:1.3;color:var(--e-ink)}
+.cb-eco .cb-eco-beta{display:inline-block;margin-left:8px;padding:2px 8px;border:1px solid var(--e-yd);border-radius:999px;font-size:12px;font-weight:700;line-height:1.3;color:var(--e-yd);vertical-align:middle}
+.cb-eco .cb-eco-beta-note{margin-top:8px}
 .cb-eco .cb-eco-guide h3+*{margin-top:0}
 .cb-eco .cb-eco-bal{display:flex;align-items:baseline;gap:6px}
 .cb-eco .cb-eco-bal-n{font-size:30px;font-weight:800;line-height:1.1;color:var(--e-yd)}
@@ -876,17 +903,30 @@ function cb_eco_script() {
 			c.width=cw;c.height=ch;var x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,cw,ch);x.drawImage(im,0,0,cw,ch);URL.revokeObjectURL(u);
 			c.toBlob(function(b){b?ok(b):ng();},'image/jpeg',0.85);};
 		im.onerror=function(){URL.revokeObjectURL(u);ng();};im.src=u;});}
+	/* 失敗回報：先存 localStorage 再送，送成功才清掉；送不出去就等下次開頁補送 */
+	function flush(){var q;try{q=JSON.parse(localStorage.getItem('cbEcoFail')||'null');}catch(e){}if(!q)return;
+		fetch(root.dataset.fail,{method:'POST',credentials:'same-origin',headers:{'X-WP-Nonce':root.dataset.nonce,'Content-Type':'application/json'},body:JSON.stringify({code:q.code,kb:q.kb,type:q.type,ago:Math.max(0,Math.round((Date.now()-q.t)/1000))})})
+		.then(function(r){if(r.ok){try{localStorage.removeItem('cbEcoFail');}catch(e){}}}).catch(function(){});}
+	function fail(t,code,kb,type){say(t+'（代碼 '+code+'）','is-err');try{localStorage.setItem('cbEcoFail',JSON.stringify({code:code,kb:kb,type:type,t:Date.now()}));}catch(e){}flush();}
+	flush();
 	btn.addEventListener('click',function(){if(!busy){inp.click();}});
 	inp.addEventListener('change',function(){var f=inp.files&&inp.files[0];if(!f)return;inp.value='';busy=true;btn.disabled=true;say('照片判讀中，請稍候。','');appeal(0);
-		shrink(f).then(function(b){var fd=new FormData();fd.append('photo',b,'photo.jpg');
+		var kb=0,sent=false;
+		shrink(f).then(function(b){var fd=new FormData();fd.append('photo',b,'photo.jpg');kb=Math.round(b.size/1024);sent=true;
 			return fetch(root.dataset.api,{method:'POST',credentials:'same-origin',headers:{'X-WP-Nonce':root.dataset.nonce},body:fd});})
-		.then(function(r){return r.json().catch(function(){return {};});})
-		.then(function(d){say(d.message||'連線失敗，請再試一次。',d.ok?'is-ok':'is-err');
+		.then(function(r){return r.json().catch(function(){return {};}).then(function(d){
+			d=d||{};
+			if(typeof d.ok!=='boolean'){ /* 不是判讀結果：被中途攔下、主機錯誤或登入過期 */
+				var ray=(r.headers.get('cf-ray')||'').split('-')[0];
+				fail(d.code==='rest_cookie_invalid_nonce'||d.code==='rest_forbidden'?'登入已過期，請重新整理頁面再試。':'連線失敗，請再試一次。',r.status+(d.code?'-'+d.code:'')+(ray?'-'+ray:''),kb,r.headers.get('content-type')||'');
+				busy=false;btn.disabled=false;return;}
+			say(d.message,d.ok?'is-ok':'is-err');
 			if(typeof d.balance==='number'){document.getElementById('cb-eco-bal').textContent=d.balance;}
 			if(typeof d.left==='number'){document.getElementById('cb-eco-left').textContent=d.left;}
 			hist(d);appeal(d.can_appeal?d.claim_id:0);
-			busy=false;btn.disabled=(typeof d.left==='number'&&d.left<=0);})
-		.catch(function(){say('這張照片無法讀取，請換一張再試。','is-err');busy=false;btn.disabled=false;});
+			busy=false;btn.disabled=(typeof d.left==='number'&&d.left<=0);});})
+		.catch(function(){if(sent){fail('連線中斷，請再試一次。','NET',kb,'');}else{fail('這張照片無法讀取，請換一張再試。','IMG',Math.round(f.size/1024),f.type||'');}
+			busy=false;btn.disabled=false;});
 	});
 })();
 </script>
@@ -908,6 +948,12 @@ function cb_eco_redeem_calc( $sets, $balance, $cap ) {
 	return array( $sets, $coins, $coins * $v );
 }
 
+/** 結帳折抵開放了沒（cfg redeem_from，站台時區、含當日；空字串＝不限制） */
+function cb_eco_redeem_open() {
+	$from = (string) cb_eco_cfg( 'redeem_from' );
+	return '' === $from || wp_date( 'Y-m-d' ) >= $from;
+}
+
 /** 購物車品項是不是 10 入組（SKU 比對 set_sku_re；變體 SKU 空的退回父商品） */
 function cb_eco_is_set_item( $it ) {
 	$p = $it['data'] ?? null;
@@ -918,7 +964,7 @@ function cb_eco_is_set_item( $it ) {
 }
 
 /**
- * 本次購物車的折抵狀況（不看開關）。sets＝10 入組品項數量加總；上限＝10 入組品項 line_total 加總。
+ * 本次購物車的折抵狀況（不看開關）。還沒到 redeem_from 時 n／coins／amount 都是 0，sets、bal 照常。sets＝10 入組品項數量加總；上限＝10 入組品項 line_total 加總。
  * 不看 BOMB幣折抵：Eco Point 優先，BOMB幣由 cb_eco_points_fee_cap() 讓位（兩邊不互相夾限）。
  */
 function cb_eco_cart_calc( $cart ) {
@@ -931,6 +977,7 @@ function cb_eco_cart_calc( $cart ) {
 		}
 	}
 	$r['bal']  = cb_eco_balance( get_current_user_id() );
+	if ( ! cb_eco_redeem_open() ) { return $r; }
 	list( , $r['coins'], $r['amount'] ) = cb_eco_redeem_calc( $r['sets'], $r['bal'], $r['set_total'] );
 	$r['n'] = $r['coins'] > 0 ? $r['sets'] : 0;
 	return $r;
@@ -950,10 +997,10 @@ function cb_eco_fee( $cart ) {
 	$prev = (int) WC()->session->get( 'cb_eco_prev', 0 );
 	WC()->session->set( 'cb_eco_prev', $r['amount'] );
 	if ( $r['n'] <= 0 ) {
-		// 原本有折抵、因改券／改數量／餘額變動而不能折了：自動拿掉並提示一次
+		// 原本有折抵、因改券／改數量／餘額變動而不能折了：自動拿掉並提示一次（還沒開放折抵時不提示）
 		$why = cb_eco_cart_reason( $r );
 		$msg = 'Eco Point 折抵已移除' . ( '' !== $why ? '：' . $why : '。' );
-		if ( $prev > 0 && function_exists( 'wc_add_notice' ) && ! wc_has_notice( $msg, 'notice' ) ) { wc_add_notice( $msg, 'notice' ); }
+		if ( $prev > 0 && cb_eco_redeem_open() && function_exists( 'wc_add_notice' ) && ! wc_has_notice( $msg, 'notice' ) ) { wc_add_notice( $msg, 'notice' ); }
 		return;
 	}
 	$cart->add_fee( CB_ECO_FEE, -$r['amount'], false );
@@ -1064,12 +1111,14 @@ function cb_eco_checkout_html() {
 	if ( $r['bal'] <= 0 && ! $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM {$wpdb->prefix}cb_eco_ledger WHERE user_id=%d LIMIT 1", get_current_user_id() ) ) ) {
 		return '<div class="cb-eco-co is-empty"></div>';
 	}
+	$open = cb_eco_redeem_open();
 	$on  = ! ( WC()->session && WC()->session->get( 'cb_eco_off' ) );
 	$use = ( $on && $r['n'] > 0 ) ? $r['amount'] : 0;
 	$h   = '<div class="cb-card cb-eco-co" data-nonce="' . esc_attr( wp_create_nonce( 'cb-eco' ) ) . '"><div class="cb-card-title">Eco Point</div>'
 		. '<label class="cb-eco-co-row"><input type="checkbox" id="cb-eco-use"' . checked( $on && $r['n'] > 0, true, false ) . ( $r['n'] > 0 ? '' : ' disabled' ) . '><span>使用 Eco Point 折抵</span></label>'
-		. '<div class="cb-eco-co-info">可用 <b>' . (int) $r['bal'] . '</b> 點。每組 10 入能量膠最多折抵 ' . (int) $c['redeem_coins'] . ' 點。</div>';
-	$why = cb_eco_cart_reason( $r );
+		. '<div class="cb-eco-co-info">可用 <b>' . (int) $r['bal'] . '</b> 點。'
+		. ( $open ? '每組 10 入能量膠最多折抵 ' . (int) $c['redeem_coins'] . ' 點。' : esc_html( gmdate( 'Y/n/j', strtotime( $c['redeem_from'] . ' UTC' ) ) ) . ' 起開放折抵。' ) . '</div>';
+	$why = $open ? cb_eco_cart_reason( $r ) : '';
 	$h  .= $r['n'] > 0
 		? '<div class="cb-eco-co-info">本單 ' . (int) $r['n'] . ' 組，用 ' . (int) $r['coins'] . ' 點。</div>'
 		: ( '' !== $why ? '<div class="cb-eco-co-why">' . esc_html( $why ) . '</div>' : '' );
@@ -1225,6 +1274,17 @@ function cb_eco_log_page() {
 	}
 	echo '</tbody></table>';
 	if ( $pages ) { echo '<div class="tablenav bottom"><div class="tablenav-pages">' . wp_kses_post( $pages ) . '</div></div>'; }
+	$fails = (array) get_option( 'cb_eco_fails', array() );
+	if ( $fails ) {
+		echo '<h2>上傳失敗（最近 50 筆）</h2><p>會員端沒有收到判讀結果。代碼 IMG＝手機讀不到照片、NET＝連線中斷，其他是 HTTP 狀態碼，後面接 Cloudflare 的 Ray ID。</p>'
+			. '<table class="wp-list-table widefat striped"><thead><tr><th style="width:150px">時間</th><th style="width:150px">會員</th><th>代碼</th><th style="width:90px">照片大小</th><th style="width:170px">格式</th><th>裝置</th></tr></thead><tbody>';
+		foreach ( $fails as $f ) {
+			$u = get_userdata( (int) $f['uid'] );
+			echo '<tr><td>' . esc_html( wp_date( 'Y-m-d H:i:s', (int) $f['at'] - (int) $f['ago'] ) ) . '</td><td>' . esc_html( '#' . (int) $f['uid'] . ' ' . ( $u ? $u->display_name : '（已刪除）' ) ) . '</td><td>'
+				. esc_html( $f['code'] ) . '</td><td>' . esc_html( (int) $f['kb'] . ' KB' ) . '</td><td>' . esc_html( $f['type'] ) . '</td><td>' . esc_html( $f['ua'] ) . '</td></tr>';
+		}
+		echo '</tbody></table>';
+	}
 	echo '</div>';
 	?>
 <script>
